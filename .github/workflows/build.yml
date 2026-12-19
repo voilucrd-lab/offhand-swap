@@ -10,16 +10,34 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Install NDK r28c
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" > /dev/null || true
+          ls "$ANDROID_HOME/ndk"
+
       - name: Build arm64-v8a with the Android NDK
         run: |
-          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
+          NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          [ -d "$NDK" ] || NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
           echo "Using NDK: $NDK"
-          cmake -S . -B build \
+          set -o pipefail
+          report() {
+            grep -E "error:|undefined reference|CMake Error|fatal error" "$1" | head -15 | while IFS= read -r line; do
+              echo "::error::${line:0:300}"
+            done
+          }
+          if ! cmake -S . -B build \
             -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-28 \
-            -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target OffhandSwap -j"$(nproc)"
+            -DCMAKE_BUILD_TYPE=Release 2>&1 | tee configure.log; then
+            report configure.log
+            exit 1
+          fi
+          if ! cmake --build build --target OffhandSwap -j"$(nproc)" 2>&1 | tee build.log; then
+            report build.log
+            exit 1
+          fi
 
       - name: Package
         run: python3 package.py build/libOffhandSwap.so dist
